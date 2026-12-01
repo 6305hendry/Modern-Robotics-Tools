@@ -20,38 +20,62 @@ class TwistScrewApp:
         self.root.title("Twist and Screw Analysis")
         self.root.geometry("1250x850")
         self._normalizing = False
+        self._resolution_error = ""
 
+        self.default_values = {
+            "px": "0",
+            "py": "0",
+            "pz": "0",
+            "roll": "0",
+            "pitch": "0",
+            "yaw": "0",
+            "wx": "0",
+            "wy": "0",
+            "wz": "1",
+            "qx": "0",
+            "qy": "0",
+            "qz": "0",
+            "h": "0",
+            "vx": "0",
+            "vy": "0",
+            "vz": "1",
+        }
         self.values = {
             name: tk.StringVar(value=value)
-            for name, value in {
-                "px": "0",
-                "py": "0",
-                "pz": "0",
-                "roll": "0",
-                "pitch": "0",
-                "yaw": "0",
-                "wx": "0",
-                "wy": "0",
-                "wz": "1",
-                "qx": "0",
-                "qy": "0",
-                "qz": "0",
-                "h": "0",
-                "vx": "0",
-                "vy": "0",
-                "vz": "1",
-            }.items()
+            for name, value in self.default_values.items()
         }
         self.mode = tk.StringVar(value="rotation")
-        self.theta = tk.DoubleVar(value=0.0)
-        self.dtheta = tk.DoubleVar(value=0.0)
+        for name in ("vx", "vy", "vz"):
+            self.values[name].set("0")
+        # Replaced slider-bound DoubleVars; the spinbox variables below preserve
+        # partially edited text until its value can be validated.
+        # self.theta = tk.DoubleVar(value=0.0)
+        # self.dtheta = tk.DoubleVar(value=0.0)
+        self.theta = tk.StringVar(value="0")
+        self.dtheta = tk.StringVar(value="0")
+        self.orientation_resolution = tk.StringVar(value="0.1")
         self.theta_resolution = tk.StringVar(value="0.1")
         self.dtheta_resolution = tk.StringVar(value="0.1")
+        self.resolution_spinboxes = {
+            "orientation": [],
+            "theta": [],
+            "dtheta": [],
+        }
         self.w_magnitude = tk.StringVar(value="1.0000")
         self.v_magnitude = tk.StringVar(value="1.0000")
         self.plot_options = {
             name: tk.BooleanVar(value=name in ("{s}", "{b}"))
-            for name in ("{s}", "{b}", "S{s}", "S{b}", "V{s}", "V{b}")
+            for name in (
+                "{s}",
+                "{b}",
+                "S{s}",
+                "S{b}",
+                "V{s}",
+                "V{b}",
+                "Tsb(1)",
+                "Sb1",
+                "Vb1",
+            )
         }
         self.input_status = tk.StringVar(value="")
         self.output_texts = {}
@@ -129,11 +153,18 @@ class TwistScrewApp:
         ttk.Label(parent, text="Pose and screw inputs", font=("TkDefaultFont", 10, "bold")).pack(
             anchor="w", pady=(0, 5)
         )
-        self._add_entry_row(parent, ("px", "py", "pz"), "Position (px, py, pz)")
-        self._add_entry_row(
+        self._add_spinbox_row(
+            parent,
+            ("px", "py", "pz"),
+            "Position (px, py, pz)",
+            increment=0.1,
+        )
+        self._add_spinbox_row(
             parent,
             ("roll", "pitch", "yaw"),
             "Orientation (Roll, Pitch, Yaw; degrees)",
+            resolution=self.orientation_resolution,
+            resolution_key="orientation",
         )
 
         mode_row = ttk.Frame(parent)
@@ -160,9 +191,23 @@ class TwistScrewApp:
         self._add_entry_row(
             parent, ("vx", "vy", "vz"), "Linear direction (vx, vy, vz)", "v_magnitude"
         )
-        self._add_scroll_row(parent, "Theta", self.theta, self.theta_resolution, -2 * math.pi, 2 * math.pi)
-        self._add_scroll_row(
-            parent, "dTheta", self.dtheta, self.dtheta_resolution, -2 * math.pi, 2 * math.pi
+        # Previous scale calls are retained as comments; the spinbox replacements
+        # are the active controls immediately below.
+        # self._add_scroll_row(parent, "Theta", self.theta, self.theta_resolution, -2 * math.pi, 2 * math.pi)
+        # self._add_scroll_row(parent, "dTheta", self.dtheta, self.dtheta_resolution, -2 * math.pi, 2 * math.pi)
+        self._add_step_spinbox_row(
+            parent,
+            "Theta",
+            self.theta,
+            self.theta_resolution,
+            "theta",
+        )
+        self._add_step_spinbox_row(
+            parent,
+            "dTheta",
+            self.dtheta,
+            self.dtheta_resolution,
+            "dtheta",
         )
 
         ttk.Label(parent, text="Plot", font=("TkDefaultFont", 10, "bold")).pack(
@@ -176,12 +221,108 @@ class TwistScrewApp:
                 text=name,
                 variable=self.plot_options[name],
             ).grid(row=index // 3, column=index % 3, sticky="w", padx=(0, 12))
-        ttk.Button(parent, text="Reset View", command=self.reset_view).pack(
+        ttk.Button(parent, text="Reset Position", command=self.reset_position).pack(
             fill=tk.X, pady=(8, 4)
+        )
+        ttk.Button(parent, text="Reset View", command=self.reset_view).pack(
+            fill=tk.X, pady=(0, 4)
         )
         ttk.Label(parent, textvariable=self.input_status, foreground="firebrick").pack(
             anchor="w"
         )
+
+    def _add_spinbox_row(
+        self, parent, names, title, increment=None, resolution=None, resolution_key=None
+    ):
+        ttk.Label(parent, text=title).pack(anchor="w", pady=(4, 1))
+        row = ttk.Frame(parent)
+        row.pack(fill=tk.X, pady=(0, 2))
+        spinboxes = []
+        if resolution is not None:
+            initial_increment = float(resolution.get())
+        elif increment is not None:
+            initial_increment = increment
+        else:
+            raise ValueError("A spinbox increment or resolution is required.")
+
+        for name in names:
+            cell = ttk.Frame(row)
+            cell.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
+            label = name
+            if name == "roll":
+                label = "Roll"
+            elif name == "pitch":
+                label = "Pitch"
+            elif name == "yaw":
+                label = "Yaw"
+            ttk.Label(cell, text=label).pack(anchor="w")
+            spinbox = ttk.Spinbox(
+                cell,
+                from_=-1_000_000,
+                to=1_000_000,
+                increment=initial_increment,
+                textvariable=self.values[name],
+                width=10,
+            )
+            spinbox.pack(fill=tk.X)
+            self.entries[name] = spinbox
+            spinboxes.append(spinbox)
+
+        if resolution is not None:
+            if resolution_key is None:
+                raise ValueError("A resolution key is required for this spinbox row.")
+            self.resolution_spinboxes[resolution_key].extend(spinboxes)
+            self._add_resolution_input(row, resolution, spinboxes)
+
+    def _add_step_spinbox_row(self, parent, title, variable, resolution, key):
+        row = ttk.Frame(parent)
+        row.pack(fill=tk.X, pady=(5, 0))
+        ttk.Label(row, text=title, width=8).pack(side=tk.LEFT)
+        spinbox = ttk.Spinbox(
+            row,
+            textvariable=variable,
+            from_=-1_000_000,
+            to=1_000_000,
+            increment=float(resolution.get()),
+            width=14,
+        )
+        spinbox.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.resolution_spinboxes[key].append(spinbox)
+        self._add_resolution_input(row, resolution, (spinbox,))
+
+    def _add_resolution_input(self, parent, variable, spinboxes):
+        cell = ttk.Frame(parent)
+        cell.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+        ttk.Label(cell, text="Resolution").pack(anchor="w")
+        entry = ttk.Entry(cell, textvariable=variable, width=8)
+        entry.pack(fill=tk.X)
+        entry.bind(
+            "<FocusOut>",
+            lambda _event, widgets=tuple(spinboxes), value=variable: self._set_spinbox_resolution(
+                widgets, value
+            ),
+        )
+        entry.bind(
+            "<Return>",
+            lambda _event, widgets=tuple(spinboxes), value=variable: self._set_spinbox_resolution(
+                widgets, value
+            ),
+        )
+
+    def _set_spinbox_resolution(self, spinboxes, variable):
+        try:
+            resolution = float(variable.get())
+        except ValueError:
+            resolution = 0.0
+        if not math.isfinite(resolution) or resolution <= 0:
+            self._resolution_error = "Resolution must be a positive finite number."
+            self.input_status.set(self._resolution_error)
+            return
+        for spinbox in spinboxes:
+            spinbox.configure(increment=resolution)
+        self._resolution_error = ""
+        self.input_status.set("")
+        self.update_plot()
 
     def _add_entry_row(self, parent, names, title, magnitude_name=None):
         ttk.Label(parent, text=title).pack(anchor="w", pady=(4, 1))
@@ -227,48 +368,50 @@ class TwistScrewApp:
             return ("vx", "vy", "vz")
         return None
 
-    def _add_scroll_row(self, parent, title, variable, resolution, lower, upper):
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X, pady=(5, 0))
-        ttk.Label(row, text=title, width=8).pack(side=tk.LEFT)
-        scale = tk.Scale(
-            row,
-            variable=variable,
-            from_=lower,
-            to=upper,
-            orient=tk.HORIZONTAL,
-            resolution=0.1,
-            showvalue=True,
-            command=lambda _value: self.update_plot(),
-        )
-        scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        resolution_entry = ttk.Entry(row, textvariable=resolution, width=7)
-        ttk.Label(row, text="Resolution").pack(side=tk.LEFT, padx=(4, 2))
-        resolution_entry.pack(side=tk.LEFT, padx=(4, 0))
-        resolution_entry.bind(
-            "<FocusOut>",
-            lambda _event, widget=scale, text=resolution: self._set_resolution(widget, text),
-        )
-        resolution_entry.bind(
-            "<Return>",
-            lambda _event, widget=scale, text=resolution: self._set_resolution(widget, text),
-        )
-        resolution.trace_add(
-            "write", lambda *_args, widget=scale, text=resolution: self._set_resolution(widget, text)
-        )
-
-    def _set_resolution(self, scale, variable):
-        try:
-            value = float(variable.get())
-        except ValueError:
-            self.input_status.set("Scroll resolution must be a positive finite number.")
-            return
-        if not math.isfinite(value) or value <= 0:
-            self.input_status.set("Scroll resolution must be a positive finite number.")
-            return
-        scale.configure(resolution=value)
-        self.input_status.set("")
-        self.update_plot()
+    # Legacy scale controls are preserved as comments; the spinbox replacements
+    # are _add_step_spinbox_row and _set_spinbox_resolution above.
+    # def _add_scroll_row(self, parent, title, variable, resolution, lower, upper):
+    #     row = ttk.Frame(parent)
+    #     row.pack(fill=tk.X, pady=(5, 0))
+    #     ttk.Label(row, text=title, width=8).pack(side=tk.LEFT)
+    #     scale = tk.Scale(
+    #         row,
+    #         variable=variable,
+    #         from_=lower,
+    #         to=upper,
+    #         orient=tk.HORIZONTAL,
+    #         resolution=0.1,
+    #         showvalue=True,
+    #         command=lambda _value: self.update_plot(),
+    #     )
+    #     scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
+    #     resolution_entry = ttk.Entry(row, textvariable=resolution, width=7)
+    #     ttk.Label(row, text="Resolution").pack(side=tk.LEFT, padx=(4, 2))
+    #     resolution_entry.pack(side=tk.LEFT, padx=(4, 0))
+    #     resolution_entry.bind(
+    #         "<FocusOut>",
+    #         lambda _event, widget=scale, text=resolution: self._set_resolution(widget, text),
+    #     )
+    #     resolution_entry.bind(
+    #         "<Return>",
+    #         lambda _event, widget=scale, text=resolution: self._set_resolution(widget, text),
+    #     )
+    #     resolution.trace_add(
+    #         "write", lambda *_args, widget=scale, text=resolution: self._set_resolution(widget, text)
+    #     )
+    #
+    # def _set_resolution(self, scale, variable):
+    #     try:
+    #         value = float(variable.get())
+    #     except ValueError:
+    #         self.input_status.set("Scroll resolution must be a positive finite number.")
+    #         return
+    #     if not math.isfinite(value) or value <= 0:
+    #         self.input_status.set("Scroll resolution must be a positive finite number.")
+    #         return
+    #     scale.configure(resolution=value)
+    #     self.input_status.set("")
+    #     self.update_plot()
 
     def _build_outputs(self, parent):
         ttk.Label(parent, text="Computed transforms and twists", font=("TkDefaultFont", 10, "bold")).pack(
@@ -277,8 +420,8 @@ class TwistScrewApp:
         for title, key, height in (
             ("Tsb(0)", "Tsb0", 5),
             ("Tsb(1)", "Tsb1", 10),
-            ("S{s}    S{b}", "screws", 13),
-            ("V{s}    V{b}", "twists", 13),
+            ("S{s}    S{b}    S{b}1", "screws", 8),
+            ("V{s}    V{b}    V{b}1", "twists", 8),
         ):
             ttk.Label(parent, text=title).pack(anchor="w", pady=(5, 1))
             text = tk.Text(
@@ -305,6 +448,26 @@ class TwistScrewApp:
     @staticmethod
     def _format_vector(vector):
         return "\n".join(f"{value: .4f}" for value in np.asarray(vector).reshape(-1))
+
+    @staticmethod
+    def _format_component_table(spatial, body, updated_body, prefix):
+        labels = ("wx", "wy", "wz", "vx", "vy", "vz")
+        headings = (f"{prefix}{{s}}", f"{prefix}{{b}}", f"{prefix}{{b}}1")
+        lines = [
+            f"{'':<8}" + "".join(f"{heading:>14}" for heading in headings)
+        ]
+        vectors = (spatial, body, updated_body)
+        for index, label in enumerate(labels):
+            component = (
+                f"{label}{{s}}",
+                f"{label}{{b}}",
+                f"{label}{{b}}1",
+            )
+            lines.append(
+                f"{component[0]:<8}"
+                + "".join(f"{vector[index]:>14.4f}" for vector in vectors)
+            )
+        return "\n".join(lines)
 
     @staticmethod
     def exp_mat(screw, theta):
@@ -372,13 +535,16 @@ class TwistScrewApp:
             self.update_plot()
 
     def _on_mode_changed(self):
-        locked_names = ("wx", "wy", "wz") if self.mode.get() == "translation" else (
-            "vx",
-            "vy",
-            "vz",
-        )
+        if self.mode.get() == "translation":
+            locked_names = ("wx", "wy", "wz")
+            editable_defaults = ("vx", "vy", "vz")
+        else:
+            locked_names = ("vx", "vy", "vz")
+            editable_defaults = ("wx", "wy", "wz")
         for name in locked_names:
             self.values[name].set("0")
+        for name in editable_defaults:
+            self.values[name].set(self.default_values[name])
         self._update_editable_state()
         self.update_plot()
 
@@ -421,19 +587,31 @@ class TwistScrewApp:
             Ss = np.concatenate((np.zeros(3), velocity)).reshape(6, 1)
 
         Sb = np.asarray(mr.Adjoint(np.linalg.inv(Tsb0)) @ Ss).reshape(6, 1)
-        theta = self.theta.get()
-        dtheta = self.dtheta.get()
+        try:
+            theta = float(self.theta.get())
+            dtheta = float(self.dtheta.get())
+        except ValueError as error:
+            raise ValueError("Theta and dTheta must be numbers.") from error
+        if not math.isfinite(theta) or not math.isfinite(dtheta):
+            raise ValueError("Theta and dTheta must be finite.")
         Tsb1_1 = self.exp_mat(Ss, theta) @ Tsb0
         Tsb1_2 = Tsb0 @ self.exp_mat(Sb, theta)
+        Sb1 = np.asarray(mr.Adjoint(np.linalg.inv(Tsb1_1)) @ Ss).reshape(6, 1)
         Vs = Ss * dtheta
         Vb = Sb * dtheta
+        Vb1 = Sb1 * dtheta
 
         return {
             "p": p,
+            "q": q,
+            "omega": omega_values,
+            "mode": self.mode.get(),
             "rotation": rotation,
             "Tsb0": Tsb0,
             "Tsb1_1": Tsb1_1,
             "Tsb1_2": Tsb1_2,
+            "Sb1": Sb1.reshape(6),
+            "Vb1": Vb1.reshape(6),
             "Ss": Ss.reshape(6),
             "Sb": Sb.reshape(6),
             "Vs": Vs.reshape(6),
@@ -442,6 +620,10 @@ class TwistScrewApp:
             "vhb_draw": rotation @ Sb[3:, 0],
             "wb_draw": rotation @ Vb[:3, 0],
             "vb_draw": rotation @ Vb[3:, 0],
+            "whb1_draw": Tsb1_1[:3, :3] @ Sb1[:3, 0],
+            "vhb1_draw": Tsb1_1[:3, :3] @ Sb1[3:, 0],
+            "wb1_draw": Tsb1_1[:3, :3] @ Vb1[:3, 0],
+            "vb1_draw": Tsb1_1[:3, :3] @ Vb1[3:, 0],
         }
 
     def _draw_arrow(self, start, vector, color, label, linestyle="-"):
@@ -484,6 +666,8 @@ class TwistScrewApp:
         self._draw_arrow(origin, angular, "indigo", labels + "_w", linestyle)
         self._draw_arrow(origin, linear, "purple", labels + "_v", linestyle)
 
+
+
     def _draw_scene(self, result):
         elevation, azimuth = self.ax.elev, self.ax.azim
         self.ax.clear()
@@ -498,6 +682,11 @@ class TwistScrewApp:
             self._draw_frame(np.zeros(3), np.eye(3), "_s", "--")
         if self.plot_options["{b}"].get():
             self._draw_frame(result["p"], result["rotation"], "_b", ":")
+        if self.plot_options["Tsb(1)"].get():
+            transform1 = result["Tsb1_1"]
+            self._draw_frame(
+                transform1[:3, 3], transform1[:3, :3], "_b1", "--"
+            )
         if self.plot_options["S{s}"].get():
             self._draw_screw(
                 np.zeros(3), result["Ss"][:3], result["Ss"][3:], "S_s", "-"
@@ -522,11 +711,56 @@ class TwistScrewApp:
                 "V_b",
                 "--",
             )
+        if self.plot_options["Sb1"].get():
+            self._draw_screw(
+                result["Tsb1_1"][:3, 3],
+                result["whb1_draw"],
+                result["vhb1_draw"],
+                "S_b1",
+                "--",
+            )
+        if self.plot_options["Vb1"].get():
+            self._draw_twist(
+                result["Tsb1_1"][:3, 3],
+                result["wb1_draw"],
+                result["vb1_draw"],
+                "V_b1",
+                "--",
+            )
+        if result["mode"] == "rotation":
+            q = result["q"]
+            omega = result["omega"]
+            omega_magnitude = float(np.linalg.norm(omega))
+            self._plot_points.append(q)
+            self._draw_arrow(
+                q,
+                omega,
+                "lightgray",
+                f"||w||={omega_magnitude:.3g}",
+            )
 
         extent = max(
             2.0,
             max(float(np.max(np.abs(point))) for point in self._plot_points) + 0.6,
         )
+        if result["mode"] == "rotation":
+            direction = result["omega"] / np.linalg.norm(result["omega"])
+            q = result["q"]
+            span = min(
+                (extent - abs(q[index])) / abs(direction[index])
+                for index in range(3)
+                if abs(direction[index]) > 1e-12
+            )
+            axis_start = q - span * direction
+            axis_end = q + span * direction
+            self.ax.plot(
+                [axis_start[0], axis_end[0]],
+                [axis_start[1], axis_end[1]],
+                [axis_start[2], axis_end[2]],
+                color="lightgray",
+                linestyle="--",
+                linewidth=1.5,
+            )
         self.ax.plot([-extent, extent], [0, 0], [0, 0], color="black", linewidth=0.8)
         self.ax.plot([0, 0], [-extent, extent], [0, 0], color="black", linewidth=0.8)
         self.ax.plot([0, 0], [0, 0], [-extent, extent], color="black", linewidth=0.8)
@@ -554,7 +788,7 @@ class TwistScrewApp:
             self.canvas.draw_idle()
             return
 
-        self.input_status.set("")
+        self.input_status.set(self._resolution_error)
         self._set_output("Tsb0", self._format_matrix(result["Tsb0"]))
         self._set_output(
             "Tsb1",
@@ -563,21 +797,53 @@ class TwistScrewApp:
             + "\n\nTsb(1) from body screw:\n"
             + self._format_matrix(result["Tsb1_2"]),
         )
+        # The previous vertical Ss/Sb and Vs/Vb displays are retained here as
+        # comments; the component-aligned tables below replace them.
+        # self._set_output("screws", "Ss:\n" + self._format_vector(result["Ss"]) + "\n\nSb:\n" + self._format_vector(result["Sb"]))
+        # self._set_output("twists", "Vs:\n" + self._format_vector(result["Vs"]) + "\n\nVb:\n" + self._format_vector(result["Vb"]))
         self._set_output(
             "screws",
-            "Ss:\n"
-            + self._format_vector(result["Ss"])
-            + "\n\nSb:\n"
-            + self._format_vector(result["Sb"]),
+            self._format_component_table(
+                result["Ss"], result["Sb"], result["Sb1"], "S"
+            ),
         )
         self._set_output(
             "twists",
-            "Vs:\n"
-            + self._format_vector(result["Vs"])
-            + "\n\nVb:\n"
-            + self._format_vector(result["Vb"]),
+            self._format_component_table(
+                result["Vs"], result["Vb"], result["Vb1"], "V"
+            ),
         )
         self._draw_scene(result)
+
+    def reset_position(self):
+        self._normalizing = True
+        try:
+            for name, value in self.default_values.items():
+                self.values[name].set(value)
+            for name in ("vx", "vy", "vz"):
+                self.values[name].set("0")
+            self.mode.set("rotation")
+            self.theta.set("0")
+            self.dtheta.set("0")
+            self.orientation_resolution.set("0.1")
+            self.theta_resolution.set("0.1")
+            self.dtheta_resolution.set("0.1")
+            for name, variable in self.plot_options.items():
+                variable.set(name in ("{s}", "{b}"))
+        finally:
+            self._normalizing = False
+
+        for key, variable in (
+            ("orientation", self.orientation_resolution),
+            ("theta", self.theta_resolution),
+            ("dtheta", self.dtheta_resolution),
+        ):
+            resolution = float(variable.get())
+            for spinbox in self.resolution_spinboxes[key]:
+                spinbox.configure(increment=resolution)
+        self._resolution_error = ""
+        self._update_editable_state()
+        self.update_plot()
 
     def reset_view(self):
         self.ax.view_init(elev=25, azim=35)
