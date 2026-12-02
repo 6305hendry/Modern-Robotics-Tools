@@ -352,11 +352,9 @@ class TwistScrewApp:
             if vector is not None:
                 entry.bind(
                     "<FocusOut>",
-                    lambda _event, fields=vector: self._normalize_fields(fields),
-                )
-                entry.bind(
-                    "<Return>",
-                    lambda _event, fields=vector: self._normalize_fields(fields),
+                    lambda _event, fields=vector: self._normalize_if_focus_left_category(
+                        fields
+                    ),
                 )
         if magnitude_name is not None:
             cell = ttk.Frame(row)
@@ -540,6 +538,17 @@ class TwistScrewApp:
         finally:
             self._normalizing = False
         self.update_plot()
+
+    def _normalize_if_focus_left_category(self, names):
+        self.root.after_idle(self._normalize_if_focus_left_category_idle, names)
+
+    def _normalize_if_focus_left_category_idle(self, names):
+        if self._normalizing:
+            return
+        focused_widget = self.root.focus_get()
+        if focused_widget in (self.entries[name] for name in names):
+            return
+        self._normalize_fields(names)
 
     def _on_input_changed(self, *_args):
         if not self._normalizing:
