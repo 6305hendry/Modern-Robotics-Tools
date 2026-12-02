@@ -11,7 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.backends._backend_tk import NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
-
+# Created with Copilot with some manual edits to improve clarity and maintainability.
 class TwistScrewApp:
     """Interactive visualization of spatial and body screw coordinates."""
 
@@ -39,6 +39,8 @@ class TwistScrewApp:
             "vx": "0",
             "vy": "0",
             "vz": "1",
+            "theta": "0",
+            "dtheta": "0",
         }
         self.values = {
             name: tk.StringVar(value=value)
@@ -54,8 +56,8 @@ class TwistScrewApp:
         self.theta = tk.StringVar(value="0")
         self.dtheta = tk.StringVar(value="0")
         self.orientation_resolution = tk.StringVar(value="0.1")
-        self.theta_resolution = tk.StringVar(value="0.1")
-        self.dtheta_resolution = tk.StringVar(value="0.1")
+        self.theta_resolution = tk.StringVar(value="1")
+        self.dtheta_resolution = tk.StringVar(value="1")
         self.resolution_spinboxes = {
             "orientation": [],
             "theta": [],
@@ -67,14 +69,14 @@ class TwistScrewApp:
             name: tk.BooleanVar(value=name in ("{s}", "{b}"))
             for name in (
                 "{s}",
-                "{b}",
                 "S{s}",
-                "S{b}",
                 "V{s}",
-                "V{b}",
-                "Tsb(1)",
-                "Sb1",
-                "Vb1",
+                "{b0}",
+                "S{b0}",
+                "V{b0}",
+                "{b1}",
+                "S{b1}",
+                "V{b1}",
             )
         }
         self.input_status = tk.StringVar(value="")
@@ -163,8 +165,9 @@ class TwistScrewApp:
             parent,
             ("roll", "pitch", "yaw"),
             "Orientation (Roll, Pitch, Yaw; degrees)",
-            resolution=self.orientation_resolution,
-            resolution_key="orientation",
+            increment=1.0,
+            # resolution=self.orientation_resolution,
+            # resolution_key="orientation",
         )
 
         mode_row = ttk.Frame(parent)
@@ -195,20 +198,23 @@ class TwistScrewApp:
         # are the active controls immediately below.
         # self._add_scroll_row(parent, "Theta", self.theta, self.theta_resolution, -2 * math.pi, 2 * math.pi)
         # self._add_scroll_row(parent, "dTheta", self.dtheta, self.dtheta_resolution, -2 * math.pi, 2 * math.pi)
-        self._add_step_spinbox_row(
-            parent,
-            "Theta",
-            self.theta,
-            self.theta_resolution,
-            "theta",
-        )
-        self._add_step_spinbox_row(
-            parent,
-            "dTheta",
-            self.dtheta,
-            self.dtheta_resolution,
-            "dtheta",
-        )
+        # self._add_step_spinbox_row(
+        #     parent,
+        #     "Theta",
+        #     self.theta,
+        #     self.theta_resolution,
+        #     "theta",
+        # )
+        # self._add_step_spinbox_row(
+        #     parent,
+        #     "dTheta",
+        #     self.dtheta,
+        #     self.dtheta_resolution,
+        #     "dtheta",
+        # )
+        self._add_spinbox_row(parent, ["theta"], "Theta (Degrees)",resolution=self.theta_resolution, resolution_key="theta")
+        self._add_spinbox_row(parent, ["dtheta"], "dTheta (Degrees / s)", resolution=self.dtheta_resolution, resolution_key="dtheta")
+
 
         ttk.Label(parent, text="Plot", font=("TkDefaultFont", 10, "bold")).pack(
             anchor="w", pady=(8, 2)
@@ -368,6 +374,7 @@ class TwistScrewApp:
             return ("vx", "vy", "vz")
         return None
 
+    '''
     # Legacy scale controls are preserved as comments; the spinbox replacements
     # are _add_step_spinbox_row and _set_spinbox_resolution above.
     # def _add_scroll_row(self, parent, title, variable, resolution, lower, upper):
@@ -412,6 +419,7 @@ class TwistScrewApp:
     #     scale.configure(resolution=value)
     #     self.input_status.set("")
     #     self.update_plot()
+    '''
 
     def _build_outputs(self, parent):
         ttk.Label(parent, text="Computed transforms and twists", font=("TkDefaultFont", 10, "bold")).pack(
@@ -472,6 +480,7 @@ class TwistScrewApp:
     @staticmethod
     def exp_mat(screw, theta):
         """Return exp([screw] * theta) using the Modern Robotics SE(3) exponential."""
+        theta=np.pi/180*theta
         vector = np.asarray(screw, dtype=float).reshape(6)
         se3 = np.zeros((4, 4), dtype=float)
         se3[:3, :3] = mr.VecToso3(vector[:3])
@@ -488,6 +497,8 @@ class TwistScrewApp:
             if not math.isfinite(value):
                 raise ValueError(f"{name} must be finite.")
             values[name] = value
+        # self.theta.set(values['theta'])
+        # self.dtheta.set(values['dtheta'])
         return values
 
     @staticmethod
@@ -588,8 +599,9 @@ class TwistScrewApp:
 
         Sb = np.asarray(mr.Adjoint(np.linalg.inv(Tsb0)) @ Ss).reshape(6, 1)
         try:
-            theta = float(self.theta.get())
-            dtheta = float(self.dtheta.get())
+            # deg, deg/s
+            theta = float(values["theta"]) 
+            dtheta = float(values["dtheta"])
         except ValueError as error:
             raise ValueError("Theta and dTheta must be numbers.") from error
         if not math.isfinite(theta) or not math.isfinite(dtheta):
@@ -597,9 +609,9 @@ class TwistScrewApp:
         Tsb1_1 = self.exp_mat(Ss, theta) @ Tsb0
         Tsb1_2 = Tsb0 @ self.exp_mat(Sb, theta)
         Sb1 = np.asarray(mr.Adjoint(np.linalg.inv(Tsb1_1)) @ Ss).reshape(6, 1)
-        Vs = Ss * dtheta
-        Vb = Sb * dtheta
-        Vb1 = Sb1 * dtheta
+        Vs = Ss * dtheta * np.pi/180
+        Vb = Sb * dtheta * np.pi/180
+        Vb1 = Sb1 * dtheta * np.pi/180
 
         return {
             "p": p,
@@ -680,9 +692,9 @@ class TwistScrewApp:
         self._plot_points = [np.zeros(3), result["p"]]
         if self.plot_options["{s}"].get():
             self._draw_frame(np.zeros(3), np.eye(3), "_s", "--")
-        if self.plot_options["{b}"].get():
+        if self.plot_options["{b0}"].get():
             self._draw_frame(result["p"], result["rotation"], "_b", ":")
-        if self.plot_options["Tsb(1)"].get():
+        if self.plot_options["{b1}"].get():
             transform1 = result["Tsb1_1"]
             self._draw_frame(
                 transform1[:3, 3], transform1[:3, :3], "_b1", "--"
@@ -691,7 +703,7 @@ class TwistScrewApp:
             self._draw_screw(
                 np.zeros(3), result["Ss"][:3], result["Ss"][3:], "S_s", "-"
             )
-        if self.plot_options["S{b}"].get():
+        if self.plot_options["S{b0}"].get():
             self._draw_screw(
                 result["p"],
                 result["whb_draw"],
@@ -703,7 +715,7 @@ class TwistScrewApp:
             self._draw_twist(
                 np.zeros(3), result["Vs"][:3], result["Vs"][3:], "V_s", "-"
             )
-        if self.plot_options["V{b}"].get():
+        if self.plot_options["V{b0}"].get():
             self._draw_twist(
                 result["p"],
                 result["wb_draw"],
@@ -711,7 +723,7 @@ class TwistScrewApp:
                 "V_b",
                 "--",
             )
-        if self.plot_options["Sb1"].get():
+        if self.plot_options["S{b1}"].get():
             self._draw_screw(
                 result["Tsb1_1"][:3, 3],
                 result["whb1_draw"],
@@ -719,7 +731,7 @@ class TwistScrewApp:
                 "S_b1",
                 "--",
             )
-        if self.plot_options["Vb1"].get():
+        if self.plot_options["V{b1}"].get():
             self._draw_twist(
                 result["Tsb1_1"][:3, 3],
                 result["wb1_draw"],
