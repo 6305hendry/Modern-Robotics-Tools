@@ -59,8 +59,8 @@ class RotationApp:
             command=self.update_plot,
         ).pack(anchor="w", pady=4)
 
-        self.plot_t1_t2_var = tk.BooleanVar(value=True)
-        self.plot_t2_t1_var = tk.BooleanVar(value=False)
+        self.plot_t1_t2_var = tk.BooleanVar(value=False)
+        self.plot_t2_t1_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             controls,
             text="Plot T1*T2 (Tsb * T)",

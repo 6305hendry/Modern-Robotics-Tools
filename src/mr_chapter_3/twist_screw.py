@@ -212,8 +212,8 @@ class TwistScrewApp:
         #     self.dtheta_resolution,
         #     "dtheta",
         # )
-        self._add_spinbox_row(parent, ["theta"], "Theta (Degrees)",resolution=self.theta_resolution, resolution_key="theta")
-        self._add_spinbox_row(parent, ["dtheta"], "dTheta (Degrees / s)", resolution=self.dtheta_resolution, resolution_key="dtheta")
+        self._add_spinbox_row(parent, ["theta"], "Theta",resolution=self.theta_resolution, resolution_key="theta")
+        self._add_spinbox_row(parent, ["dtheta"], "dTheta", resolution=self.dtheta_resolution, resolution_key="dtheta")
 
 
         ttk.Label(parent, text="Plot", font=("TkDefaultFont", 10, "bold")).pack(
@@ -478,7 +478,6 @@ class TwistScrewApp:
     @staticmethod
     def exp_mat(screw, theta):
         """Return exp([screw] * theta) using the Modern Robotics SE(3) exponential."""
-        theta=np.pi/180*theta
         vector = np.asarray(screw, dtype=float).reshape(6)
         se3 = np.zeros((4, 4), dtype=float)
         se3[:3, :3] = mr.VecToso3(vector[:3])
@@ -615,12 +614,20 @@ class TwistScrewApp:
             raise ValueError("Theta and dTheta must be numbers.") from error
         if not math.isfinite(theta) or not math.isfinite(dtheta):
             raise ValueError("Theta and dTheta must be finite.")
+
+        if self.mode.get()== "rotation": theta*=np.pi/180
+        
         Tsb1_1 = self.exp_mat(Ss, theta) @ Tsb0
         Tsb1_2 = Tsb0 @ self.exp_mat(Sb, theta)
         Sb1 = np.asarray(mr.Adjoint(np.linalg.inv(Tsb1_1)) @ Ss).reshape(6, 1)
-        Vs = Ss * dtheta * np.pi/180
-        Vb = Sb * dtheta * np.pi/180
-        Vb1 = Sb1 * dtheta * np.pi/180
+        if self.mode.get() == "rotation":
+            Vs = Ss * dtheta * np.pi/180
+            Vb = Sb * dtheta * np.pi/180
+            Vb1 = Sb1 * dtheta * np.pi/180
+        else:
+            Vs = Ss * dtheta 
+            Vb = Sb * dtheta 
+            Vb1 = Sb1 * dtheta 
 
         return {
             "p": p,
